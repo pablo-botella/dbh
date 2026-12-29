@@ -344,7 +344,9 @@ Space-separated tokens. A field without the tag is not a column.
 
 | Token | Meaning |
 |---|---|
-| `bigint` `int` `tinyint` `text` `date` `timestamp` `json` `varchar(N)` | the column type |
+| `bigint` `int` `tinyint` `text` `date` `timestamp` `json` | the column type |
+| `varchar(N)` `char(N)` | text of up to N characters; `char` is the fixed-size one (up to 255) |
+| `decimal(N,D)` | exact number: N digits in all, D of them after the point; no spaces inside |
 | `pk` | primary key |
 | `autoinc` | auto-increment |
 | `not_null` | NOT NULL |
@@ -355,6 +357,32 @@ Space-separated tokens. A field without the tag is not a column.
 A field of type `dbh.Ignore` is a schema-only column: it is created with
 the table, and records and queries skip it.
 
+**Decimals.** The field is a `float64`, or a `string` to keep the exact
+digits. It is written as plain text with its D decimals (`1234567.80`),
+rounded if it has more; a number that does not fit is always an error. A
+`float64` holds about 15 digits: enough to read and save a price, but
+sums can drift by a cent. SQLite has no exact decimals: it stores them as
+floating point, whatever the type in Go.
+
+For exact sums, use the integer types of
+[fixed64](https://github.com/pablo-botella/fixed64), `Money64` and
+`Percent64`. The column says how they are stored: `14.50` is `14.50` in a
+`decimal(10,2)` and `145000`, the integer inside, in a `bigint`. The
+generator recognises them; dbh itself does not depend on that package.
+These types cut the decimals that do not fit instead of rounding, and so
+does dbh with them: `14.5678` goes into a `decimal(10,2)` as `14.56`, what
+`String(2)` shows. With `write:"rnd"` the column rounds: `14.57`, what
+`StringRnd(2)` shows. A column with more decimals than its type is an
+error of the generator.
+
+```go
+Price fixed64.Money64 `sql:"decimal(10,2)"`               // 14.5678 → 14.56
+Total fixed64.Money64 `sql:"decimal(10,2)" write:"rnd"`   // 14.5678 → 14.57
+```
+
+**Fixed-size text.** dbh does not pad a `char(N)`; MySQL does it inside,
+and drops the spaces at the end when it is read.
+
 ### The `write` tag
 
 Comma-separated transforms, applied to the value before it is written
@@ -364,8 +392,9 @@ Comma-separated transforms, applied to the value before it is written
 |---|---|
 | `trim` `trim_left` `trim_right` | strip white space |
 | `upper` `lower` | change case |
-| `truncate` | cut a varchar longer than N |
-| `error_on_overflow` | refuse a varchar longer than N; without either, the database decides: MySQL normally refuses it, SQLite stores it whole |
+| `truncate` | cut a varchar or char longer than N |
+| `error_on_overflow` | refuse a varchar or char longer than N; without either, the database decides: MySQL normally refuses it, SQLite stores it whole |
+| `rnd` | on a decimal column held in a fixed64 type, round instead of cutting; `float64` and `string` always round |
 | `zero_to_null` | write NULL for `0` or the empty string |
 | `validate_date` | must be `YYYY-MM-DD` |
 | `validate_time` | must be RFC 3339 |
@@ -406,7 +435,7 @@ for _, m := range AllMdls {
 
 | | SQLite | MySQL |
 |---|---|---|
-| Types | `INTEGER` and `TEXT` only | `BIGINT`, `INT`, `TINYINT`, `VARCHAR(N)`, `TEXT`, `DATE`, `TIMESTAMP NULL`, `JSON` |
+| Types | `INTEGER`, `NUMERIC` (decimals) and `TEXT` only | `BIGINT`, `INT`, `TINYINT`, `DECIMAL(N,D)`, `VARCHAR(N)`, `CHAR(N)`, `TEXT`, `DATE`, `TIMESTAMP NULL`, `JSON` |
 | Auto-increment | `PRIMARY KEY AUTOINCREMENT` on the column | `NOT NULL AUTO_INCREMENT` plus a `PRIMARY KEY (...)` line |
 | Foreign keys | inside `CREATE TABLE` | apart, from `BuildAlterFKs` |
 | Indexes | `CREATE INDEX IF NOT EXISTS` | `CREATE INDEX` |

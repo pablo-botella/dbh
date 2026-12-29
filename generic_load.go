@@ -48,7 +48,7 @@ func (t TableMeta) Query(sqx SqlExecutor, where string, args []any, fields ...st
 	raw := make([]typedScan, len(names))
 	for i, n := range names {
 		f := t.FieldByName(n)
-		raw[i].setupFor(f.Type)
+		raw[i].setupFor(f)
 		scanTargets[i] = raw[i].targetPtr()
 	}
 
@@ -67,7 +67,7 @@ func (t TableMeta) Query(sqx SqlExecutor, where string, args []any, fields ...st
 // type: 0 for numerics, the empty string for strings, dates and JSON.
 func coalesceDefault(t ColumnType) string {
 	switch t {
-	case TypeBigInt, TypeInt, TypeTinyInt:
+	case TypeBigInt, TypeInt, TypeTinyInt, TypeDecimal:
 		return "0"
 	default:
 		return "''"
@@ -76,18 +76,23 @@ func coalesceDefault(t ColumnType) string {
 
 // typedScan holds a typed receiver for one column, so Scan gets the right
 // type and the map ends up with int64 or string instead of raw driver bytes.
+// A decimal ends up as its text, which is exact.
 type typedScan struct {
-	kind ColumnType
-	i64  int64
-	str  string
+	kind     ColumnType
+	decimals int
+	i64      int64
+	str      string
+	raw      any
 }
 
-func (s *typedScan) setupFor(t ColumnType) { s.kind = t }
+func (s *typedScan) setupFor(f *TableMetaField) { s.kind, s.decimals = f.Type, f.Decimals }
 
 func (s *typedScan) targetPtr() any {
 	switch s.kind {
 	case TypeBigInt, TypeInt, TypeTinyInt:
 		return &s.i64
+	case TypeDecimal:
+		return &s.raw
 	default:
 		return &s.str
 	}
@@ -97,6 +102,8 @@ func (s *typedScan) value() any {
 	switch s.kind {
 	case TypeBigInt, TypeInt, TypeTinyInt:
 		return s.i64
+	case TypeDecimal:
+		return decimalText(s.raw, s.decimals)
 	default:
 		return s.str
 	}

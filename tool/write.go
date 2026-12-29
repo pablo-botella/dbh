@@ -71,6 +71,9 @@ func writeMetaGo(path, pkg string, models []model) error {
 				if ec.MaxSize > 0 {
 					fmt.Fprintf(&b, ", MaxSize: %d", ec.MaxSize)
 				}
+				if ec.Decimals > 0 {
+					fmt.Fprintf(&b, ", Decimals: %d", ec.Decimals)
+				}
 				if ec.After != "" {
 					fmt.Fprintf(&b, ", After: %q", ec.After)
 				}
@@ -109,6 +112,8 @@ func fieldParts(f dbh.TableMetaField) []string {
 	}
 	add(f.Type != dbh.TypeUnknown, "Type: dbh."+columnTypeName(f.Type))
 	add(f.MaxSize > 0, fmt.Sprintf("MaxSize: %d", f.MaxSize))
+	add(f.Decimals > 0, fmt.Sprintf("Decimals: %d", f.Decimals))
+	add(f.GoDecimals > 0, fmt.Sprintf("GoDecimals: %d", f.GoDecimals))
 	add(f.AutoInc, "AutoInc: true")
 	add(f.NotNull, "NotNull: true")
 	add(f.Unique, "Unique: true")
@@ -140,6 +145,7 @@ func fieldParts(f dbh.TableMetaField) []string {
 		parts = append(parts, "Overflow: dbh.OverflowError")
 	}
 
+	add(f.Round, "Round: true")
 	add(f.ZeroToNull, "ZeroToNull: true")
 	add(f.InvalidToNull, "InvalidToNull: true")
 	add(f.ValidateJSON, "ValidateJSON: true")
@@ -167,6 +173,10 @@ func columnTypeName(t dbh.ColumnType) string {
 		return "TypeTimestamp"
 	case dbh.TypeJSON:
 		return "TypeJSON"
+	case dbh.TypeDecimal:
+		return "TypeDecimal"
+	case dbh.TypeChar:
+		return "TypeChar"
 	}
 	return "TypeUnknown"
 }

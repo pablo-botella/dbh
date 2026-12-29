@@ -157,6 +157,7 @@ func (t TableMeta) BuildCreateTable(dbType DbType) string
 func (t TableMeta) BuildIndexes(dbType DbType) []string
 func (t TableMeta) BuildAlterFKs(dbType DbType) []string  // MySQL only; nil on SQLite
 func ColumnTypeDDL(t ColumnType, maxSize int, dbType DbType) string
+func (f TableMetaField) TypeDDL(dbType DbType) string     // the same, decimals included
 
 func (t TableMeta) QueryById(sqx SqlExecutor, id int64, fields ...string) (map[string]any, error)
 func (t TableMeta) Query(sqx SqlExecutor, where string, args []any, fields ...string) (map[string]any, error)
@@ -173,10 +174,23 @@ func (t TableMeta) WritableFieldNames() []string
   `Dbh_generate_table_meta_model_info() string` returning ONE JSON string
   literal (the generator reads the source; it does not run it).
 - `sql` tag tokens (space-separated): a type — `bigint` `int` `tinyint`
-  `text` `date` `timestamp` `json` `varchar(N)` — and `pk`, `autoinc`,
-  `not_null`, `unique`, `default:X`, `name:X`. No tag = not a column.
+  `text` `date` `timestamp` `json` `varchar(N)` `char(N)` `decimal(N,D)`
+  — and `pk`, `autoinc`, `not_null`, `unique`, `default:X`, `name:X`. No
+  tag = not a column. `char` and `decimal` exist since v0.1.2.
+- `decimal(N,D)` (no space after the comma) goes in a `float64` or a
+  `string`, never in an integer unless D is 0. Written as text with D
+  decimals, rounded half away from zero; a value that does not fit is an
+  error. `Query`/`QueryById` return it as a string. SQLite: `NUMERIC`,
+  stored as floating point.
+- `fixed64.Money64` / `fixed64.Percent64` fields: in a `decimal` column
+  the generator sets `GoDecimals` (4 / 2) and dbh converts; in a `bigint`
+  column the raw integer is stored. No tag needed. Extra decimals are cut,
+  not rounded, as those types do; `write:"rnd"` rounds them (decimal
+  columns only). A column with more decimals than the type is a generator
+  error. Other integer types
+  with decimals inside are NOT recognised in a `decimal` column.
 - `write` tag tokens (comma-separated): `trim` `trim_left` `trim_right`
-  `upper` `lower` `truncate` `error_on_overflow` `zero_to_null`
+  `upper` `lower` `truncate` `error_on_overflow` `rnd` `zero_to_null`
   `validate_date` `validate_time` `validate_json` `invalid_to_null`.
 - Info JSON keys: `Table` (required), `Group`, `Indexes`, `ForeignKeys`,
   `ExtraColumns`, `Constraints`. Unknown keys and unknown tag tokens are
@@ -188,7 +202,7 @@ func (t TableMeta) WritableFieldNames() []string
   `BuildIndexes`; then, on MySQL only, a second pass with
   `BuildAlterFKs` once every table exists. SQLite inlines its foreign
   keys in `CREATE TABLE`.
-- `Query`/`QueryById` return ONE row as a map (int64 for numeric
+- `Query`/`QueryById` return ONE row as a map (int64 for integer
   columns, string for the rest, NULL coalesced to 0 or "").
 - Limits: it creates, it does not migrate (`CREATE TABLE IF NOT
   EXISTS`); identifiers are not quoted; the Build* methods take a
@@ -237,7 +251,7 @@ func (rs *RsUser) GetNaked(pos int) *User       // one row; nil out of range
   the application sets it is an INSERT unless `Existing()` is called. The
   new id is in the record, not in the struct.
 - After `Save` the fields hold the written values (trimmed, truncated).
-- A varchar that does not fit: `truncate` cuts, `error_on_overflow` fails;
+- A varchar or char that does not fit: `truncate` cuts, `error_on_overflow` fails;
   with neither the database decides (MySQL strict fails, SQLite stores it).
 - `time.Time` fields are written as they read, without zone conversion:
   set them in UTC.

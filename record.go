@@ -397,7 +397,7 @@ func markAllSaved(fields []AnyField, vals []any) error {
 
 // safeValue returns what to write for a field, after its write tags.
 func (r *Record) safeValue(f AnyField) (any, error) {
-	v, err := plainValue(f.Value(), f.Meta().Type)
+	v, err := columnValue(f.Value(), f.Meta())
 	if err != nil || v == nil {
 		return nil, err
 	}
@@ -415,7 +415,7 @@ func (r *Record) whereKey(action string) (string, []any, error) {
 	conds := make([]string, len(key))
 	args := make([]any, len(key))
 	for i, f := range key {
-		v, err := plainValue(f.OriginalValue(), f.Meta().Type)
+		v, err := columnValue(f.OriginalValue(), f.Meta())
 		if err != nil {
 			return "", nil, err
 		}

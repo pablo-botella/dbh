@@ -104,7 +104,7 @@ type infoFK struct {
 
 type infoExtraColumn struct {
 	Name    string `json:"name"`
-	Type    string `json:"type"` // bigint, int, tinyint, varchar(N), text, date, timestamp, json
+	Type    string `json:"type"` // a type of the sql tag: bigint, varchar(N), decimal(N,D)...
 	After   string `json:"after"`
 	NotNull bool   `json:"not_null"`
 	Unique  bool   `json:"unique"`
@@ -249,6 +249,9 @@ func parseFile(fset *token.FileSet, path string) (string, []model, error) {
 			return "", nil, err
 		}
 		m.GoTypes, m.Imports = goTypes(f, st)
+		if err := setGoDecimals(&m); err != nil {
+			return "", nil, err
+		}
 		out = append(out, m)
 	}
 	return f.Name.Name, out, nil
@@ -349,17 +352,18 @@ func buildModel(name string, st *ast.StructType, rawInfo string) (model, error) 
 	}
 
 	for _, ec := range in.ExtraColumns {
-		t, size, err := parseColumnType(ec.Type)
+		t, size, decimals, err := parseColumnType(ec.Type)
 		if err != nil {
 			return model{}, fmt.Errorf("%s: extra column %s: %w", name, ec.Name, err)
 		}
 		col := dbh.TableMetaExtraColumn{
-			Name:    ec.Name,
-			Type:    t,
-			MaxSize: size,
-			After:   ec.After,
-			NotNull: ec.NotNull,
-			Unique:  ec.Unique,
+			Name:     ec.Name,
+			Type:     t,
+			MaxSize:  size,
+			Decimals: decimals,
+			After:    ec.After,
+			NotNull:  ec.NotNull,
+			Unique:   ec.Unique,
 		}
 		if ec.Default != "" {
 			d := ec.Default
@@ -400,8 +404,15 @@ func parseStructFields(st *ast.StructType) ([]dbh.TableMetaField, error) {
 			if err := applySQLTag(sqlTag, &fld); err != nil {
 				return nil, fmt.Errorf("field %s: %w", n.Name, err)
 			}
+			if fld.Decimals > 0 && isIntegerType(goType) {
+				return nil, fmt.Errorf("field %s: a %s cannot hold a decimal(%d,%d); use float64 or string",
+					n.Name, goType, fld.MaxSize, fld.Decimals)
+			}
 			if err := applyWriteTag(tag.Get("write"), &fld); err != nil {
 				return nil, fmt.Errorf("field %s: %w", n.Name, err)
+			}
+			if fld.Round && fld.Type != dbh.TypeDecimal {
+				return nil, fmt.Errorf("field %s: write tag: rnd is only for decimal columns", n.Name)
 			}
 			if fld.Name == "" {
 				fld.Name = strings.ToLower(n.Name)
@@ -410,6 +421,47 @@ func parseStructFields(st *ast.StructType) ([]dbh.TableMetaField, error) {
 		}
 	}
 	return out, nil
+}
+
+// fixedTypes are the integer types known to carry decimals inside, by import
+// path and name, with how many.
+var fixedTypes = map[string]int{
+	"github.com/pablo-botella/fixed64.Money64":   4,
+	"github.com/pablo-botella/fixed64.Percent64": 2,
+}
+
+// setGoDecimals notes, on the decimal columns, the decimals their Go type
+// carries inside. On any other column those types are the integer they are. A
+// column with more decimals than its type is an error: reading would lose them.
+func setGoDecimals(m *model) error {
+	for i := range m.Meta.Fields {
+		f := &m.Meta.Fields[i]
+		if f.Type != dbh.TypeDecimal {
+			continue
+		}
+		t := strings.TrimPrefix(m.GoTypes[f.GoField], "*")
+		if inner, ok := strings.CutPrefix(t, "sql.Null["); ok {
+			t = strings.TrimSuffix(inner, "]")
+		}
+		if pkg, name, ok := strings.Cut(t, "."); ok {
+			f.GoDecimals = fixedTypes[m.Imports[pkg]+"."+name]
+		}
+		if f.GoDecimals > 0 && f.Decimals > f.GoDecimals {
+			return fmt.Errorf("%s: field %s: a %s holds %d decimals, the column decimal(%d,%d) has more",
+				m.Struct, f.GoField, t, f.GoDecimals, f.MaxSize, f.Decimals)
+		}
+	}
+	return nil
+}
+
+func isIntegerType(goType string) bool {
+	switch strings.TrimPrefix(goType, "*") {
+	case "int", "int8", "int16", "int32", "int64",
+		"uint", "uint8", "uint16", "uint32", "uint64",
+		"sql.NullInt16", "sql.NullInt32", "sql.NullInt64":
+		return true
+	}
+	return false
 }
 
 func exprString(e ast.Expr) string {
@@ -430,8 +482,9 @@ func exprString(e ast.Expr) string {
 //
 //	name:X       column name override
 //	default:X    DEFAULT clause, verbatim
-//	bigint int tinyint text date timestamp json varchar(N)   the type
-//	autoinc not_null unique pk                               attributes
+//	bigint int tinyint text date timestamp json   the type
+//	varchar(N) char(N) decimal(N,D)               the type, with its size
+//	autoinc not_null unique pk                    attributes
 func applySQLTag(s string, f *dbh.TableMetaField) error {
 	for tok := range strings.FieldsSeq(s) {
 		switch {
@@ -449,42 +502,70 @@ func applySQLTag(s string, f *dbh.TableMetaField) error {
 		case tok == "pk":
 			f.IsPrimaryKey = true
 		default:
-			t, size, err := parseColumnType(tok)
+			t, size, decimals, err := parseColumnType(tok)
 			if err != nil {
 				return fmt.Errorf("sql tag: %w", err)
 			}
-			f.Type, f.MaxSize = t, size
+			f.Type, f.MaxSize, f.Decimals = t, size, decimals
 		}
 	}
 	return nil
 }
 
-// parseColumnType reads a type token: one of the plain names or varchar(N).
-func parseColumnType(tok string) (dbh.ColumnType, int, error) {
+// The limits MySQL puts on these types.
+const (
+	maxCharSize        = 255
+	maxDecimalDigits   = 65
+	maxDecimalDecimals = 30
+)
+
+// parseColumnType reads a type token: one of the plain names, varchar(N),
+// char(N) or decimal(N,D). It returns the type, its size and its decimals.
+func parseColumnType(tok string) (dbh.ColumnType, int, int, error) {
 	if rest, ok := strings.CutPrefix(tok, "varchar("); ok {
 		n, err := strconv.Atoi(strings.TrimSuffix(rest, ")"))
 		if err != nil || n <= 0 || !strings.HasSuffix(rest, ")") {
-			return dbh.TypeUnknown, 0, fmt.Errorf("bad varchar size in %q", tok)
+			return dbh.TypeUnknown, 0, 0, fmt.Errorf("bad varchar size in %q", tok)
 		}
-		return dbh.TypeVarchar, n, nil
+		return dbh.TypeVarchar, n, 0, nil
+	}
+	if rest, ok := strings.CutPrefix(tok, "char("); ok {
+		n, err := strconv.Atoi(strings.TrimSuffix(rest, ")"))
+		if err != nil || n <= 0 || n > maxCharSize || !strings.HasSuffix(rest, ")") {
+			return dbh.TypeUnknown, 0, 0, fmt.Errorf("bad char size in %q (1 to %d)", tok, maxCharSize)
+		}
+		return dbh.TypeChar, n, 0, nil
+	}
+	if rest, ok := strings.CutPrefix(tok, "decimal("); ok {
+		digits, decimals, hasDecimals := strings.Cut(strings.TrimSuffix(rest, ")"), ",")
+		n, err := strconv.Atoi(digits)
+		d, err2 := 0, error(nil)
+		if hasDecimals {
+			d, err2 = strconv.Atoi(decimals)
+		}
+		if err != nil || err2 != nil || !strings.HasSuffix(rest, ")") ||
+			n <= 0 || n > maxDecimalDigits || d < 0 || d > maxDecimalDecimals || d > n {
+			return dbh.TypeUnknown, 0, 0, fmt.Errorf("bad decimal size in %q (want decimal(N,D), without spaces)", tok)
+		}
+		return dbh.TypeDecimal, n, d, nil
 	}
 	switch tok {
 	case "bigint":
-		return dbh.TypeBigInt, 0, nil
+		return dbh.TypeBigInt, 0, 0, nil
 	case "int":
-		return dbh.TypeInt, 0, nil
+		return dbh.TypeInt, 0, 0, nil
 	case "tinyint":
-		return dbh.TypeTinyInt, 0, nil
+		return dbh.TypeTinyInt, 0, 0, nil
 	case "text":
-		return dbh.TypeText, 0, nil
+		return dbh.TypeText, 0, 0, nil
 	case "date":
-		return dbh.TypeDate, 0, nil
+		return dbh.TypeDate, 0, 0, nil
 	case "timestamp":
-		return dbh.TypeTimestamp, 0, nil
+		return dbh.TypeTimestamp, 0, 0, nil
 	case "json":
-		return dbh.TypeJSON, 0, nil
+		return dbh.TypeJSON, 0, 0, nil
 	}
-	return dbh.TypeUnknown, 0, fmt.Errorf("unknown token %q", tok)
+	return dbh.TypeUnknown, 0, 0, fmt.Errorf("unknown token %q", tok)
 }
 
 // applyWriteTag reads the write tag: comma-separated transforms applied to
@@ -508,6 +589,8 @@ func applyWriteTag(s string, f *dbh.TableMetaField) error {
 			f.Overflow = dbh.OverflowTruncate
 		case "error_on_overflow":
 			f.Overflow = dbh.OverflowError
+		case "rnd":
+			f.Round = true
 		case "zero_to_null":
 			f.ZeroToNull = true
 		case "invalid_to_null":

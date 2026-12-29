@@ -33,13 +33,14 @@ type TableMeta struct {
 // no Go struct field (e.g. blobs accessed through custom methods). It is
 // emitted in CREATE TABLE and ignored when reading and writing rows.
 type TableMetaExtraColumn struct {
-	Name    string
-	Type    ColumnType
-	MaxSize int    // for varchar
-	After   string // optional placement hint: name of the preceding column
-	NotNull bool
-	Unique  bool
-	Default *string
+	Name     string
+	Type     ColumnType
+	MaxSize  int    // for varchar and char: characters; for decimal: total digits
+	Decimals int    // for decimal: digits after the point
+	After    string // optional placement hint: name of the preceding column
+	NotNull  bool
+	Unique   bool
+	Default  *string
 }
 
 // TableMetaIndex describes a CREATE INDEX statement.
@@ -106,8 +107,17 @@ type TableMetaField struct {
 	IsIgnore  bool
 
 	// --- SQL type ---
-	Type    ColumnType
-	MaxSize int
+	Type     ColumnType
+	MaxSize  int // for varchar and char: characters; for decimal: total digits
+	Decimals int // for decimal: digits after the point
+
+	// GoDecimals is set on a decimal column whose Go type is an integer that
+	// carries that many decimals inside: 4 for 14.50 held as 145000.
+	GoDecimals int
+
+	// Round makes those types round to the decimals of the column when
+	// written, instead of cutting. Any other type always rounds.
+	Round bool
 
 	// --- Column attributes ---
 	AutoInc      bool
@@ -156,6 +166,8 @@ const (
 	TypeDate
 	TypeTimestamp
 	TypeJSON
+	TypeDecimal
+	TypeChar
 )
 
 // NullableMode says how a field represents NULL on the Go side.
@@ -187,7 +199,8 @@ const (
 	CaseLower
 )
 
-// OverflowMode says what happens to a varchar value longer than MaxSize.
+// OverflowMode says what happens to a varchar or char value longer
+// than MaxSize.
 type OverflowMode int
 
 const (

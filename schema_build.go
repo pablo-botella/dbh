@@ -94,10 +94,15 @@ func (t TableMeta) BuildAlterFKs(dbType DbType) []string {
 
 // ColumnTypeDDL returns the SQL type a column of the given type and size gets
 // in CREATE TABLE for the dialect. Exposed for schema checkers, which compare
-// it with what the database reports.
+// it with what the database reports. It has no way to take the decimals of a
+// decimal column; TableMetaField.TypeDDL knows them.
 func ColumnTypeDDL(t ColumnType, maxSize int, dbType DbType) string {
 	return columnTypeDDL(TableMetaField{Type: t, MaxSize: maxSize}, dbType)
 }
+
+// TypeDDL returns the SQL type the column gets in CREATE TABLE for the
+// dialect.
+func (f TableMetaField) TypeDDL(dbType DbType) string { return columnTypeDDL(f, dbType) }
 
 // --- helpers ----------------------------------------------------------------
 
@@ -106,6 +111,8 @@ func columnTypeDDL(f TableMetaField, dbType DbType) string {
 		switch f.Type {
 		case TypeBigInt, TypeInt, TypeTinyInt:
 			return "INTEGER"
+		case TypeDecimal:
+			return "NUMERIC"
 		}
 		return "TEXT"
 	}
@@ -118,6 +125,10 @@ func columnTypeDDL(f TableMetaField, dbType DbType) string {
 		return "TINYINT"
 	case TypeVarchar:
 		return fmt.Sprintf("VARCHAR(%d)", f.MaxSize)
+	case TypeChar:
+		return fmt.Sprintf("CHAR(%d)", f.MaxSize)
+	case TypeDecimal:
+		return fmt.Sprintf("DECIMAL(%d,%d)", f.MaxSize, f.Decimals)
 	case TypeText:
 		return "TEXT"
 	case TypeDate:
@@ -131,7 +142,7 @@ func columnTypeDDL(f TableMetaField, dbType DbType) string {
 }
 
 func extraColumnTypeDDL(ec TableMetaExtraColumn, dbType DbType) string {
-	f := TableMetaField{Type: ec.Type, MaxSize: ec.MaxSize}
+	f := TableMetaField{Type: ec.Type, MaxSize: ec.MaxSize, Decimals: ec.Decimals}
 	return columnTypeDDL(f, dbType)
 }
 

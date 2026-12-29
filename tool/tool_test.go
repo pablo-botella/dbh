@@ -370,6 +370,12 @@ func TestParseErrors(t *testing.T) {
 	}{
 		{"unknown sql token", head + "type T struct { A string `sql:\"varchr(10)\"` }" + info, `unknown token "varchr(10)"`},
 		{"bad varchar size", head + "type T struct { A string `sql:\"varchar(x)\"` }" + info, "bad varchar size"},
+		{"bad char size", head + "type T struct { A string `sql:\"char(256)\"` }" + info, "bad char size"},
+		{"decimal without size", head + "type T struct { A string `sql:\"decimal(x,2)\"` }" + info, "bad decimal size"},
+		{"more decimals than digits", head + "type T struct { A string `sql:\"decimal(2,3)\"` }" + info, "bad decimal size"},
+		{"decimal with a space", head + "type T struct { A string `sql:\"decimal(10, 2)\"` }" + info, "bad decimal size"},
+		{"rnd outside a decimal", head + "type T struct { A int64 `sql:\"bigint\" write:\"rnd\"` }" + info, "rnd is only for decimal"},
+		{"decimal in an integer", head + "type T struct { A *int64 `sql:\"decimal(10,2)\"` }" + info, "use float64 or string"},
 		{"unknown write token", head + "type T struct { A string `sql:\"text\" write:\"trimm\"` }" + info, `unknown token "trimm"`},
 		{"missing info method", head + "type T struct { A string `sql:\"text\"` }\n", "missing method"},
 		{"missing struct", head + info, "declares no such struct"},
@@ -384,6 +390,51 @@ func TestParseErrors(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: want an error containing %q, got %v", c.name, c.want, err)
 		}
+	}
+}
+
+func TestDecimalAndChar(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "t.go"), "package shop\n\n//dbh:generate-table-meta-model T\n"+
+		"type T struct {\n\tPrice float64 `sql:\"decimal(10,2) not_null\"`\n\tCheck int64 `sql:\"decimal(15)\"`\n\tCountry string `sql:\"char(2)\"`\n}\n"+
+		"func (m *T) Dbh_generate_table_meta_model_info() string { return `{\"Table\": \"t\", \"ExtraColumns\": [{\"name\": \"rate\", \"type\": \"decimal(5,3)\"}]}` }\n")
+	if _, err := Run(Options{Dir: dir, MetaFile: "m.go", RecordsetFile: "r.go", SQLDir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	mustParse(t, filepath.Join(dir, "m.go"))
+	mustContain(t, "meta", read(t, filepath.Join(dir, "m.go")),
+		"Type: dbh.TypeDecimal, MaxSize: 10, Decimals: 2, NotNull: true",
+		"Type: dbh.TypeDecimal, MaxSize: 15}",
+		"Type: dbh.TypeChar, MaxSize: 2}",
+		`{Name: "rate", Type: dbh.TypeDecimal, MaxSize: 5, Decimals: 3}`)
+	mustContain(t, "mysql", read(t, filepath.Join(dir, "mysql.sql")),
+		"price DECIMAL(10,2) NOT NULL", "check DECIMAL(15,0)", "country CHAR(2)", "rate DECIMAL(5,3)")
+	mustContain(t, "sqlite", read(t, filepath.Join(dir, "sqlite.sql")),
+		"price NUMERIC NOT NULL", "country TEXT", "rate NUMERIC")
+}
+
+func TestFixedPointTypes(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "t.go"), "package shop\n\nimport (\n\t\"database/sql\"\n\tfx \"github.com/pablo-botella/fixed64\"\n)\n\n//dbh:generate-table-meta-model T\n"+
+		"type T struct {\n\tA fx.Money64 `sql:\"decimal(10,2)\"`\n\tR fx.Money64 `sql:\"decimal(11,2)\" write:\"rnd\"`\n\tB *fx.Percent64 `sql:\"decimal(5,2)\"`\n\tC sql.Null[fx.Money64] `sql:\"decimal(9,2)\"`\n"+
+		"\tD fx.Money64 `sql:\"bigint\"`\n\tE float64 `sql:\"decimal(8,2)\"`\n}\n"+
+		"func (m *T) Dbh_generate_table_meta_model_info() string { return `{\"Table\": \"t\"}` }\n")
+	if _, err := Run(Options{Dir: dir, MetaFile: "m.go"}); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, "meta", read(t, filepath.Join(dir, "m.go")),
+		"MaxSize: 10, Decimals: 2, GoDecimals: 4}",
+		"MaxSize: 11, Decimals: 2, GoDecimals: 4, Round: true}",
+		"MaxSize: 5, Decimals: 2, GoDecimals: 2}",
+		"MaxSize: 9, Decimals: 2, GoDecimals: 4}",
+		"Type: dbh.TypeBigInt}",
+		"MaxSize: 8, Decimals: 2}")
+
+	write(t, filepath.Join(dir, "t.go"), "package shop\n\nimport \"github.com/pablo-botella/fixed64\"\n\n//dbh:generate-table-meta-model T\n"+
+		"type T struct {\n\tA *fixed64.Percent64 `sql:\"decimal(5,3)\"`\n}\n"+
+		"func (m *T) Dbh_generate_table_meta_model_info() string { return `{\"Table\": \"t\"}` }\n")
+	if _, err := Run(Options{Dir: dir, MetaFile: "m.go"}); err == nil || !strings.Contains(err.Error(), "holds 2 decimals") {
+		t.Errorf("column with more decimals than the type: got %v", err)
 	}
 }
 

@@ -100,7 +100,11 @@ func (f *Field[T]) SetValue(v any) error {
 		f.Set(zero)
 		return nil
 	}
-	t, err := decode[T](v, f.columnType())
+	src, err := f.decimalSource(f.roundedSource(v))
+	if err != nil {
+		return fmt.Errorf("%s: %w", f.Name(), err)
+	}
+	t, err := decode[T](src, f.columnType())
 	if err != nil {
 		return fmt.Errorf("%s: %w", f.Name(), err)
 	}
@@ -149,13 +153,56 @@ func (f *Field[T]) columnType() ColumnType {
 	return f.meta.Type
 }
 
+// decimalSource prepares the value of a decimal column for the type the model
+// gives it. Held as text it is "1234567.80", where database/sql would give
+// "1.2345678e+06"; held as an integer with decimals inside, that integer.
+func (f *Field[T]) decimalSource(src any) (any, error) {
+	if f.columnType() != TypeDecimal {
+		return src, nil
+	}
+	if f.meta.GoDecimals > 0 {
+		switch src.(type) {
+		case string, []byte, float32, float64, int, int32, int64:
+			return scaledFromDecimal(src, f.meta.GoDecimals)
+		}
+		return src, nil
+	}
+	var zero T
+	switch src.(type) {
+	case float32, float64, int, int32, int64:
+		if wantsText(zero) {
+			return decimalText(src, f.meta.Decimals), nil
+		}
+	}
+	return src, nil
+}
+
+// roundedSource rounds, straight to the decimals of the column, a number on
+// its way to a type that would cut it, when the column says to round. What is
+// not a number is left for decimalSource to refuse.
+func (f *Field[T]) roundedSource(src any) any {
+	if f.columnType() != TypeDecimal || !f.meta.Round || f.meta.GoDecimals == 0 {
+		return src
+	}
+	switch src.(type) {
+	case string, []byte, float32, float64:
+		if n, err := parseDecimal(src); err == nil {
+			return fixedDecimal(n, min(f.meta.Decimals, f.meta.GoDecimals))
+		}
+	}
+	return src
+}
+
 func (f *Field[T]) bind(meta *TableMetaField) { f.meta = meta }
 
 // scan takes a value read from the database.
 func (f *Field[T]) scan(src any) error {
 	var v T
 	if src != nil {
-		var err error
+		src, err := f.decimalSource(src)
+		if err != nil {
+			return fmt.Errorf("%s: %w", f.Name(), err)
+		}
 		if v, err = decode[T](src, f.columnType()); err != nil {
 			return fmt.Errorf("%s: %w", f.Name(), err)
 		}
@@ -174,7 +221,8 @@ func (f *Field[T]) assign(v any) {
 // database. When the write tags changed the value (trim, truncate...), the
 // field takes the one that was written.
 func (f *Field[T]) markSaved(stored any) error {
-	if plain, err := plainValue(f.value, f.columnType()); err != nil || plain != stored {
+	cut := f.meta != nil && f.meta.GoDecimals > f.meta.Decimals
+	if plain, err := columnValue(f.value, f.meta); err != nil || plain != stored || cut {
 		return f.scan(stored)
 	}
 	*f = Field[T]{value: f.value, null: stored == nil, loaded: true, meta: f.meta}
@@ -327,6 +375,21 @@ func isNil(v any) bool {
 		return err == nil && dv == nil
 	}
 	return false
+}
+
+// columnValue is plainValue for a column: an integer that carries decimals
+// inside becomes the number it stands for, cut to the decimals of the column,
+// or rounded if the column says so. Cutting is what those types do when they
+// are shown, so what is stored is what was seen.
+func columnValue(v any, meta *TableMetaField) (any, error) {
+	if meta == nil {
+		return plainValue(v, TypeUnknown)
+	}
+	plain, err := plainValue(v, meta.Type)
+	if n, ok := plain.(int64); ok && meta.Type == TypeDecimal && meta.GoDecimals > 0 {
+		return scaledToColumn(n, meta), nil
+	}
+	return plain, err
 }
 
 // plainValue reduces the value of a field to nil, a string or a number: the
