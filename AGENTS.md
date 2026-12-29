@@ -171,7 +171,7 @@ func (t TableMeta) WritableFieldNames() []string
 - `sql` tag tokens (space-separated): a type — `bigint` `int` `tinyint`
   `text` `date` `timestamp` `json` `varchar(N)` `char(N)` `decimal(N,D)`
   — and `pk`, `autoinc`, `not_null`, `unique`, `default:X`, `name:X`. No
-  tag = not a column. `char` and `decimal` exist since v0.1.2.
+  tag = not a column. `char` and `decimal` exist since v0.1.3.
 - `decimal(N,D)` (no space after the comma) goes in a `float64` or a
   `string`, never in an integer unless D is 0. Written as text with D
   decimals, rounded half away from zero; a value that does not fit is an
