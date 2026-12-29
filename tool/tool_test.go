@@ -252,6 +252,8 @@ func TestRunWritesRecordsets(t *testing.T) {
 		"func (RsCustomer_mdl) GetEmpty(fields string) (RsCustomer_mdl, error) {",
 		"func (rs *RsCustomer_mdl) AppendFrom(m *Customer_mdl) *RecCustomer_mdl {",
 		"call Existing on it",
+		"func (rs *RsCustomer_mdl) GetNaked(pos int) *Customer_mdl {",
+		"func (rs *RsCustomer_mdl) Naked() []*Customer_mdl {",
 		"K dbh.Field[string]",
 		"// The model has no primary key: a row can be inserted, not updated or deleted.\ntype RecLog_mdl struct {",
 	)

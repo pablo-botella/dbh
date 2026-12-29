@@ -312,6 +312,12 @@ func writeRecordsetGo(path, pkg string, models []model) error {
 		}
 		b.WriteString(")\n}\n\n")
 
+		b.WriteString("// GetNaked returns the row at pos, counting from 0, as a plain struct, or nil\n// if there is none.\n")
+		fmt.Fprintf(&b, "func (rs *%s) GetNaked(pos int) *%s {\nif r := rs.Get(pos); r != nil {\nreturn r.Naked()\n}\nreturn nil\n}\n\n", rs, m.Struct)
+
+		b.WriteString("// Naked returns every row as a plain struct, in the same positions. With no\n// rows it is an empty slice, not nil.\n")
+		fmt.Fprintf(&b, "func (rs *%s) Naked() []*%s {\nout := make([]*%s, rs.Count())\nfor i := range out {\nout[i] = rs.GetNaked(i)\n}\nreturn out\n}\n\n", rs, m.Struct, m.Struct)
+
 		b.WriteString("// Query returns a new recordset with the rows selected by tail (WHERE,\n")
 		b.WriteString("// ORDER BY, LIMIT; all optional), whose placeholders take args. fields is a\n")
 		b.WriteString("// comma-separated column list; empty or \"*\" means every column. The primary\n")

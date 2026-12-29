@@ -123,6 +123,9 @@ of an existing row cannot be changed.
 **A recordset** has `Rows`, `Count()`, `Get(pos)` (from 0, `nil` if out
 of range), `Append()`, `Discard()` and:
 
+- `Naked()` gives every row as your own struct, `[]*User_mdl`, ready for
+  JSON or a template; `GetNaked(pos)` gives one, `nil` if out of range.
+  Rows marked as deleted are included until they are saved.
 - `SaveAll(db)` saves everything pending in one transaction, or in yours
   if you hand it one. If something fails, the records stay as they were:
   correct them and call it again.

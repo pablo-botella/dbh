@@ -202,6 +202,8 @@ type RsUser struct { dbh.Recordset[RecUser] }
 func (RsUser) Query(sqx dbh.SqlExecutor, fields, tail string, args ...any) (RsUser, error)
 func (RsUser) GetEmpty(fields string) (RsUser, error) // empty, no query
 func (rs *RsUser) AppendFrom(m *User) *RecUser  // a record filled from a struct
+func (rs *RsUser) Naked() []*User               // every row, plain; never nil
+func (rs *RsUser) GetNaked(pos int) *User       // one row; nil out of range
 
 // Field[T]: Get Set(T) Original SetValue(any) error Value OriginalValue
 //           IsNull IsLoaded IsChanged IsPrimaryKey IsAutoIncrement Name Meta
@@ -244,7 +246,8 @@ func (rs *RsUser) AppendFrom(m *User) *RecUser  // a record filled from a struct
 - `Refresh` with unsaved changes is an error: `Save` or `Discard` first.
 - Create records with `NewRec<Struct>()` or `Append()`, never with a
   literal, and never copy one by value. A record does not marshal to
-  JSON: use `Naked()`.
+  JSON: use `Naked()`, of the record or of the whole recordset (since
+  v0.1.1).
 
 ## The generator
 
