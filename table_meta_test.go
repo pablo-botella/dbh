@@ -170,67 +170,6 @@ func TestGetSafeWriteValue(t *testing.T) {
 	}
 }
 
-type order struct {
-	Id          int64
-	Id_customer int64
-	Code        string
-	Status      int
-	Placed_on   string
-	Notes       string
-}
-
-func TestBuildMap(t *testing.T) {
-	o := &order{Id: 5, Id_customer: 0, Code: " ab ", Status: 3, Placed_on: "2026-02-28", Notes: "n"}
-	got := ordersMeta().BuildMap(o)
-	want := map[string]any{
-		"id_customer": nil,
-		"code":        "AB",
-		"status":      int64(3),
-		"placed_on":   "2026-02-28",
-		"notes":       "n",
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got %#v\nwant %#v", got, want)
-	}
-}
-
-func TestGenericSaveInsertAndUpdate(t *testing.T) {
-	fake := &fakeDB{lastInsertID: 42}
-	conn := fake.open()
-	defer conn.Close()
-
-	m := ordersMeta()
-	o := &order{Id: -1, Id_customer: 9, Code: "x1", Status: 1, Placed_on: "2026-02-28", Notes: "n"}
-
-	if err := m.GenericSave(conn, &o.Id, m.BuildMap(o)); err != nil {
-		t.Fatal(err)
-	}
-	if o.Id != 42 {
-		t.Errorf("the new id was not stored: %d", o.Id)
-	}
-	wantInsert := "INSERT INTO orders (id_customer, code, status, placed_on, notes) VALUES (?, ?, ?, ?, ?)"
-	if fake.execs[0] != wantInsert {
-		t.Errorf("insert: %q", fake.execs[0])
-	}
-
-	o.Notes = "changed"
-	if err := m.GenericSave(conn, &o.Id, m.BuildMap(o), "notes, status"); err != nil {
-		t.Fatal(err)
-	}
-	wantUpdate := "UPDATE orders SET notes = ?, status = ? WHERE id = ?"
-	if fake.execs[1] != wantUpdate {
-		t.Errorf("update: %q", fake.execs[1])
-	}
-	wantArgs := []driver.Value{"changed", int64(1), int64(42)}
-	if !reflect.DeepEqual(fake.execArgs[1], wantArgs) {
-		t.Errorf("update args: %#v", fake.execArgs[1])
-	}
-
-	if err := m.GenericSave(conn, &o.Id, m.BuildMap(o), "nope"); err == nil {
-		t.Error("an unknown field name must be an error")
-	}
-}
-
 func TestQueryById(t *testing.T) {
 	fake := &fakeDB{
 		columns: []string{"id", "code", "status"},

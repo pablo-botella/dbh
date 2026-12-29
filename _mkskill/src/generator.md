@@ -7,10 +7,11 @@ mkskill:
 ## dbh-table-meta: the generator
 
 `dbh-table-meta` reads the Go sources of a model package — it parses
-them, it never runs them — and writes up to three things:
+them, it never runs them — and writes up to four things:
 
 - the Go file with the `Meta()` method of every model;
 - the Go file with the model list, in dependency order;
+- the Go file with the record and recordset types of every model;
 - one SQL script per dialect, with the same statements your application
   would run.
 
@@ -25,6 +26,7 @@ dbh-table-meta [options]
   -meta <file>        write the Meta() methods to this Go file
   -list <file>        write the model list to this Go file
   -list-var <name>    name of the model list variable             (default "AllMdls")
+  -recordset <file>   write the record and recordset types to this Go file
   -sql <folder>       write one SQL script per dialect into this folder
   -dialects <list>    comma-separated SQL dialects                (default "sqlite,mysql")
   -group <name>       only the models of this group; empty means all
@@ -34,25 +36,27 @@ Each output is written only when its option is given, and at least one
 is required — so it generates as much or as little as you ask:
 
 ```
-dbh-table-meta -meta generated_meta.go -list generated_list.go   # the Go files
-dbh-table-meta -sql doc/ddl                                      # only the SQL, both dialects
-dbh-table-meta -sql doc/ddl -dialects mysql                      # only the MySQL script
+dbh-table-meta -meta generated_meta.go -recordset generated_recordset.go   # Meta(), records and recordsets
+dbh-table-meta -sql doc/ddl                                                # only the SQL, both dialects
+dbh-table-meta -sql doc/ddl -dialects mysql                                # only the MySQL script
 ```
 
 Wired to `go generate`, from a file of the model package:
 
 ```go
-//go:generate dbh-table-meta -meta generated_meta.go -list generated_list.go -sql ../doc/ddl
+//go:generate dbh-table-meta -meta generated_meta.go -list generated_list.go -recordset generated_recordset.go -sql ../doc/ddl
 ```
 
 - **Which structs.** Every `.go` file of the folder is read, tests
   excluded; a struct is a model when a `//dbh:generate-table-meta-model
   <Struct>` comment in its file names it.
-- **Paths.** `-meta` and `-list` are relative to `-dir`: those files
-  belong to the model package. `-sql` is relative to the current
-  directory.
+- **Paths.** `-meta`, `-list` and `-recordset` are relative to `-dir`:
+  those files belong to the model package. `-sql` is relative to the
+  current directory.
 - **The list** is ordered so that a model comes after the models its
   foreign keys point to; ties go alphabetically by struct name.
+- **Records and recordsets** are named `Rec` and `Rs` plus the struct
+  name. They call `Meta()`, so the package needs the `-meta` file too.
 - **The SQL scripts** are named `<dialect>.sql`: `CREATE TABLE` and
   `CREATE INDEX`, in that same order. The MySQL script carries no foreign
   keys: they need every table to exist, so the application applies them
@@ -83,7 +87,8 @@ dbh-table-meta -group system   -meta generated_meta_system.go   -list generated_
 dbh-table-meta -group accounts -meta generated_meta_accounts.go -list generated_list_accounts.go -list-var AccountMdls
 ```
 
-That also gives you one ready-made list per group.
+That also gives you one ready-made list per group. `-recordset` works the
+same way: one file per group.
 
 ### As a library
 
@@ -92,10 +97,11 @@ The command is a thin wrapper. The generator is the package
 
 ```go
 res, err := tool.Run(tool.Options{
-	Dir:      "internal/model",
-	MetaFile: "generated_meta.go",
-	SQLDir:   "doc/ddl",
-	Group:    "accounts",
+	Dir:           "internal/model",
+	MetaFile:      "generated_meta.go",
+	RecordsetFile: "generated_recordset.go",
+	SQLDir:        "doc/ddl",
+	Group:         "accounts",
 })
 // res.Files: what was written; res.Models: how many models
 ```

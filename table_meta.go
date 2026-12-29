@@ -5,8 +5,8 @@ import "reflect"
 // --- Table metadata ----------------------------------------------------------
 
 // TableMeta describes a table: its columns, indexes and foreign keys. The
-// Build* methods emit its DDL for either dialect, and GenericSave / Query
-// read and write rows from it.
+// Build* methods emit its DDL for either dialect, and records and recordsets
+// read and write its rows from it.
 //
 // It is normally produced by the dbh-table-meta generator from a model
 // struct and its tags, not written by hand.
@@ -31,7 +31,7 @@ type TableMeta struct {
 
 // TableMetaExtraColumn declares a column that exists in the database but has
 // no Go struct field (e.g. blobs accessed through custom methods). It is
-// emitted in CREATE TABLE and ignored by BuildMap, GenericSave and Query.
+// emitted in CREATE TABLE and ignored when reading and writing rows.
 type TableMetaExtraColumn struct {
 	Name    string
 	Type    ColumnType
@@ -89,7 +89,7 @@ func (t TableMeta) WritableFieldNames() []string {
 // --- Markers -----------------------------------------------------------------
 
 // Ignore marks a struct field as a schema-only column. The generator emits the
-// column in CREATE TABLE; the generic load and save skip it. Access is through
+// column in CREATE TABLE; records and queries skip it. Access is through
 // model-specific methods.
 type Ignore struct{}
 

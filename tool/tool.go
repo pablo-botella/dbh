@@ -1,6 +1,6 @@
 // Package tool is the table-metadata generator of dbh as a library: it reads
 // the model structs of a Go package, and writes their Meta() methods, the
-// model list and the SQL schema scripts.
+// model list, the record and recordset types and the SQL schema scripts.
 //
 // The dbh-table-meta command is a thin wrapper around Run.
 package tool
@@ -54,6 +54,12 @@ type Options struct {
 	// order. A relative path is taken from Dir.
 	ListFile string
 
+	// RecordsetFile is the Go file that receives two types per model:
+	// Rec<Struct>, a row that knows how to save itself, and Rs<Struct>, a
+	// list of them with a Query method. They call Meta(), so the package
+	// needs the MetaFile output too. A relative path is taken from Dir.
+	RecordsetFile string
+
 	// ListVar is the name of the list variable. Empty means DefaultListVar.
 	ListVar string
 
@@ -78,8 +84,8 @@ type Result struct {
 
 // Run executes the generator.
 func Run(o Options) (*Result, error) {
-	if o.MetaFile == "" && o.ListFile == "" && o.SQLDir == "" {
-		return nil, errors.New("nothing to generate: set at least one output (meta, list or sql)")
+	if o.MetaFile == "" && o.ListFile == "" && o.RecordsetFile == "" && o.SQLDir == "" {
+		return nil, errors.New("nothing to generate: set at least one output (meta, list, recordset or sql)")
 	}
 
 	dir := o.Dir
@@ -88,6 +94,7 @@ func Run(o Options) (*Result, error) {
 	}
 	metaFile := inDir(dir, o.MetaFile)
 	listFile := inDir(dir, o.ListFile)
+	recordsetFile := inDir(dir, o.RecordsetFile)
 
 	listVar := o.ListVar
 	if listVar == "" {
@@ -106,7 +113,7 @@ func Run(o Options) (*Result, error) {
 		}
 	}
 
-	pkg, models, err := parseDir(dir, metaFile, listFile)
+	pkg, models, err := parseDir(dir, metaFile, listFile, recordsetFile)
 	if err != nil {
 		return nil, err
 	}
@@ -136,6 +143,13 @@ func Run(o Options) (*Result, error) {
 			return nil, fmt.Errorf("writing %s: %w", listFile, err)
 		}
 		res.Files = append(res.Files, listFile)
+	}
+
+	if recordsetFile != "" {
+		if err := writeRecordsetGo(recordsetFile, pkg, models); err != nil {
+			return nil, fmt.Errorf("writing %s: %w", recordsetFile, err)
+		}
+		res.Files = append(res.Files, recordsetFile)
 	}
 
 	for _, d := range dialects {

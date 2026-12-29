@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <mkskill>
   <version-spec params="major:byte,minor:[0-99],build:word">
-    <version major="0" minor="0" build="5" lock="major">
-      <ts>2026-11-19T11:19:45Z</ts>
+    <version major="0" minor="1" build="0" lock="major">
+      <ts>2026-12-29T20:28:31Z</ts>
     </version>
-    <label key="title" volatile="true" default-to-ts="true">2026-11-19T11:19:45Z</label>
+    <label key="title" volatile="true" default-to-ts="true">2026-12-29T20:28:31Z</label>
     <create file="__publish.bat" git-ignore="true" eol="crlf">
 @echo off
 set TAG={$$$ version $$$}
@@ -22,10 +22,12 @@ exit /b 1
     <meta>
       <module>github.com/pablo-botella/dbh</module>
       <license>MIT</license>
-      <description>Minimal database handle for Go — Dbh couples a *sql.DB with its dialect tag, and SqlExecutor is the virtual contract satisfied by *sql.DB, *sql.Tx and *Dbh alike, so one signature runs the same queries inside and outside transactions. Use when working with github.com/pablo-botella/dbh or when Go code needs one contract over connections and transactions. Driver subpackages are planned.</description>
+      <description>Minimal database handle for Go — Dbh couples a *sql.DB with its dialect tag, and SqlExecutor is the virtual contract satisfied by *sql.DB, *sql.Tx and *Dbh alike, so one signature runs the same queries inside and outside transactions. The dbh-table-meta generator turns tagged model structs into table metadata, DDL, records and recordsets that load chosen columns and save what changed. Use when working with github.com/pablo-botella/dbh or when Go code needs one contract over connections and transactions. Driver subpackages are planned.</description>
     </meta>
   </project>
   <version-history max="10">
+    <release version="v0.1.0" ts="2026-12-29T20:28:31Z" title="2026-12-29T20:28:31Z" method="vinc-minor"></release>
+    <release version="v0.0.6" ts="2026-12-29T20:28:24Z" title="2026-12-29T20:28:24Z" method="vinc-build"></release>
     <release version="v0.0.5" ts="2026-11-19T11:19:45Z" title="2026-11-19T11:19:45Z" method="vinc-build"></release>
     <release version="v0.0.4" ts="2026-11-19T11:10:29Z" title="2026-11-19T11:10:29Z" method="vinc-build"></release>
     <release version="v0.0.3" ts="2026-11-18T18:16:54Z" title="2026-11-18T18:16:54Z" method="vinc-build"></release>

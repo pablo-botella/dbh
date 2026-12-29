@@ -7,7 +7,9 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -22,6 +24,54 @@ import (
 type model struct {
 	Struct string // Go struct name
 	Meta   dbh.TableMeta
+
+	GoTypes map[string]string // Go field name → its type, as written
+	Imports map[string]string // package name used in those types → import path
+}
+
+// goTypes returns the type of every tagged field of a model, as written in
+// the source, and the imports those types need. An import that cannot be
+// matched has an empty path; only the output that needs it complains.
+func goTypes(file *ast.File, st *ast.StructType) (fieldTypes, imports map[string]string) {
+	known := map[string]string{}
+	for _, spec := range file.Imports {
+		p, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			continue
+		}
+		if spec.Name != nil {
+			known[spec.Name.Name] = p
+			continue
+		}
+		name := path.Base(p)
+		if len(name) > 1 && name[0] == 'v' && strings.Trim(name[1:], "0123456789") == "" && path.Dir(p) != "." {
+			name = path.Base(path.Dir(p)) // .../thing/v2 is package thing
+		}
+		known[name] = p
+	}
+
+	fieldTypes, imports = map[string]string{}, map[string]string{}
+	for _, f := range st.Fields.List {
+		if f.Tag == nil {
+			continue
+		}
+		raw, err := strconv.Unquote(f.Tag.Value)
+		if err != nil || reflect.StructTag(raw).Get("sql") == "" || exprString(f.Type) == "dbh.Ignore" {
+			continue
+		}
+		for _, n := range f.Names {
+			fieldTypes[n.Name] = types.ExprString(f.Type)
+		}
+		ast.Inspect(f.Type, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				if id, ok := sel.X.(*ast.Ident); ok {
+					imports[id.Name] = known[id.Name]
+				}
+			}
+			return true
+		})
+	}
+	return fieldTypes, imports
 }
 
 // --- The info JSON -----------------------------------------------------------
@@ -198,6 +248,7 @@ func parseFile(fset *token.FileSet, path string) (string, []model, error) {
 		if err != nil {
 			return "", nil, err
 		}
+		m.GoTypes, m.Imports = goTypes(f, st)
 		out = append(out, m)
 	}
 	return f.Name.Name, out, nil

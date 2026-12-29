@@ -1,5 +1,6 @@
 // dbh-table-meta generates, from the model structs of a Go package, their
-// Meta() methods, the model list and the SQL schema scripts.
+// Meta() methods, the model list, the record and recordset types and the
+// SQL schema scripts.
 //
 // It is a thin wrapper: the work is done by github.com/pablo-botella/dbh/tool.
 package main
@@ -17,6 +18,7 @@ func main() {
 	flag.StringVar(&o.Dir, "dir", ".", "folder with the Go sources of the models")
 	flag.StringVar(&o.MetaFile, "meta", "", "write the Meta() methods to this Go `file` (relative to -dir)")
 	flag.StringVar(&o.ListFile, "list", "", "write the model list to this Go `file` (relative to -dir)")
+	flag.StringVar(&o.RecordsetFile, "recordset", "", "write the record and recordset types of every model to this Go `file` (relative to -dir)")
 	flag.StringVar(&o.ListVar, "list-var", tool.DefaultListVar, "`name` of the model list variable")
 	flag.StringVar(&o.SQLDir, "sql", "", "write one SQL script per dialect into this `folder`")
 	flag.StringVar(&o.Dialects, "dialects", tool.DefaultDialects, "comma-separated SQL `dialects`")
@@ -45,7 +47,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: dbh-table-meta [options]")
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Each output is written only when its option is given;")
-	fmt.Fprintln(os.Stderr, "at least one of -meta, -list or -sql is required.")
+	fmt.Fprintln(os.Stderr, "at least one of -meta, -list, -recordset or -sql is required.")
 	fmt.Fprintln(os.Stderr)
 	flag.PrintDefaults()
 }

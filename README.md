@@ -24,9 +24,17 @@ contracts never touches them, and the linker leaves them out:
 - **`Dbh`** — a `*sql.DB` with its dialect tag (SQLite or MySQL), so the
   code that needs dialect-specific SQL can ask the handle it was given.
 - **`TableMeta`** — a table described as data: its DDL for either
-  dialect, a generic insert/update and the pre-write clean-up of every
-  column all come from that one description. The `dbh-table-meta`
+  dialect, its records and recordsets, and the pre-write clean-up of
+  every column all come from that one description. The `dbh-table-meta`
   generator writes it from your model structs.
+
+```go
+rs, err := RsUser{}.Query(db, "name, email", "WHERE active = ? ORDER BY name", 1)
+// ...
+rs.Get(0).Name.Set("Ann")
+rs.Append().Name.Set("Bob")
+err = rs.SaveAll(db)   // one UPDATE of one column and one INSERT, all or nothing
+```
 
 No drivers pulled in: everything underneath is stdlib. Opening the
 connection is yours. `NullSqlExecutor` is the do-nothing placeholder
@@ -141,8 +149,8 @@ of living in a global or an extra parameter.
   on that column in the error message of either dialect; an empty column
   matches any.
 - `NullIfZero(n)` and `NullIfEmptyStr(s)` return `nil` for `0` and `""`
-  and the value otherwise: pass the result as a query argument, or as a
-  value of the `GenericSave` map, to store `NULL` in an optional column.
+  and the value otherwise: pass the result as a query argument to store
+  `NULL` in an optional column.
 
 ### The dialect inside a transaction
 
@@ -173,8 +181,8 @@ err := d.WithTx(func(tx *dbh.Tx) error {
 ## TableMeta: a table described once
 
 A `TableMeta` is a table as data: name, columns, indexes, foreign keys.
-A model returns it from `Meta()`, and three things come out of that one
-description:
+A model returns it from `Meta()`, and the schema, the queries and the
+writes come out of that one description:
 
 ```go
 meta := (&User_mdl{}).Meta()
@@ -184,13 +192,13 @@ meta.BuildCreateTable(dbh.SQLite)   // CREATE TABLE IF NOT EXISTS users (...)
 meta.BuildIndexes(dbh.SQLite)       // []string of CREATE INDEX
 meta.BuildAlterFKs(dbh.MySQL)       // []string of ALTER TABLE ... ADD CONSTRAINT
 
-// 2. insert or update, with every column cleaned on the way
-func (m *User_mdl) Save(sqx dbh.SqlExecutor, fnames ...string) error {
-	return m.Meta().GenericSave(sqx, &m.Id, m.Meta().BuildMap(m), fnames...)
-}
+// 2. rows that know how to save themselves, every column cleaned on the way
+rs, err := RsUser_mdl{}.Query(db, "name", "WHERE id_team = ?", 3)
+rs.Get(0).Name.Set("Ann")
+err = rs.SaveAll(db)
 
 // 3. a row as a column→value map
-row, err := meta.QueryById(sqx, 7)
+row, err := meta.QueryById(db, 7)
 ```
 
 You do not write the `Meta()` by hand: you tag the struct and the
@@ -221,6 +229,112 @@ func (m *User_mdl) Dbh_generate_table_meta_model_info() string {
 }
 ```
 
+### Records and recordsets
+
+With `-recordset`, the generator also writes two types per model:
+`Rec<Struct>`, a row that knows how to save itself, and `Rs<Struct>`, a
+list of them with a `Query` method. Your struct stays as it is.
+
+```go
+rs, err := RsUser_mdl{}.Query(db, "name, country", "WHERE id_team = ? ORDER BY name LIMIT ?", 3, 50)
+if err != nil {
+	return err
+}
+for _, r := range rs.Rows {
+	fmt.Println(r.Id.Get(), r.Name.Get())
+}
+
+rs.Get(0).Name.Set("Ann")   // UPDATE users SET name = ? WHERE id = ?
+rs.Get(1).Delete()          // DELETE FROM users WHERE id = ?
+r := rs.Append()            // INSERT; the new id ends up in r.Id
+r.Name.Set("Bob")
+
+err = rs.SaveAll(db)        // nothing reaches the database until here
+```
+
+**The query.** `fields` is a comma-separated list of columns; empty or
+`"*"` loads them all. The primary key is always loaded, and an unknown
+name is an error. The last text is what follows the table name — `WHERE`,
+`ORDER BY`, `LIMIT`, all optional — and goes into the statement as it is:
+values from outside belong in the arguments, never inside it.
+
+**A field** is a value and what is known about it. Its type is the one of
+your struct, so a column that takes `NULL` is a `*int64` or a
+`sql.NullString`.
+
+| | |
+|---|---|
+| `Get()` `Set(v)` | read and write the value |
+| `Original()` | the value before it was changed |
+| `IsLoaded()` | it was asked for in the query, or has been saved |
+| `IsNull()` | the column holds `NULL`, even if `Get()` gives `""` |
+| `IsChanged()` | it was set and not saved yet |
+| `SetValue(v)` | `Set` with conversion, for text from a form; returns an error |
+
+An auto-increment column has no `Set`: the database gives it its value.
+
+**A record** saves what is needed and nothing else.
+
+- `Save(db)` inserts a new record with every column, updates only the
+  changed fields of an existing one, or deletes it if it is marked. So a
+  row loaded with three columns out of twenty never damages the other
+  seventeen. The `write` tags apply here, and a failed validation is an
+  error.
+- `Delete()` and `Undelete()` only set and clear the mark. `Discard()`
+  drops the unsaved changes.
+- `Refresh(db)` reads that row again by its key.
+- `Field("name")` and `Fields()` reach the fields without knowing the
+  type; `PrimaryKey()` gives the ones of the key.
+- `Naked()` returns a plain copy as your own struct — for a template or
+  for JSON, which a record does not produce.
+- After `Save`, the fields hold what was written: trimmed, truncated...
+- `NewRecUser_mdl()` creates one outside any recordset.
+
+Any primary key works, composite included, not just `id`. Without a key
+a row can be inserted, but updating or deleting it is an error. The key
+of an existing row cannot be changed.
+
+**A recordset** has `Rows`, `Count()`, `Get(pos)` (from 0, `nil` if out
+of range), `Append()`, `Discard()` and:
+
+- `SaveAll(db)` saves everything pending in one transaction, or in yours
+  if you hand it one. If something fails, the records stay as they were:
+  correct them and call it again.
+- `SaveAllNoRefresh(db)` is faster with many inserts — several rows per
+  statement — but the new ids do not come back. All the records are then
+  *stale*: readable, and an error to save, so nothing goes in twice.
+- `Refresh(db)` runs the same query again. With unsaved changes it is an
+  error; save or `Discard()` first.
+
+**Saving a struct.** A struct carries data; it does not save itself. Put
+it into a recordset, which can start empty, without a query:
+
+```go
+rs, err := RsUser_mdl{}.GetEmpty("name, country")   // empty or "*" means every column
+if err != nil {
+	return err
+}
+for _, u := range users {                   // []*User_mdl, from a form, JSON...
+	rs.AppendFrom(u)
+}
+err = rs.SaveAll(db)
+```
+
+With its auto-increment key set, a struct is an existing row: the UPDATE
+writes the columns of the recordset, and only those. Without it (`0` or
+`-1`) it is a new one, inserted with every column. The new id is in the
+record that `AppendFrom` returns, not in your struct. When the
+application sets the key, the record cannot tell: it inserts, unless you
+call `Existing()` on it.
+
+If you save inside your own transaction and roll it back, the records do
+not find out: load them again.
+
+**Coming from v0.0.x.** `BuildMap` and `GenericSave` are gone. A `Save`
+method written with them becomes a record: generate with `-recordset`,
+and save with `NewRec<Struct>()`, with the records of a `Query`, or with
+`GetEmpty` and `AppendFrom` if you already have the struct filled in.
+
 ### The `sql` tag
 
 Space-separated tokens. A field without the tag is not a column.
@@ -236,19 +350,19 @@ Space-separated tokens. A field without the tag is not a column.
 | `name:X` | column name; the default is the field name in lower case |
 
 A field of type `dbh.Ignore` is a schema-only column: it is created with
-the table, and the generic load and save skip it.
+the table, and records and queries skip it.
 
 ### The `write` tag
 
 Comma-separated transforms, applied to the value before it is written
-(by `BuildMap`, through `GetSafeWriteValue`):
+(when a record is saved, through `GetSafeWriteValue`):
 
 | Token | Meaning |
 |---|---|
 | `trim` `trim_left` `trim_right` | strip white space |
 | `upper` `lower` | change case |
 | `truncate` | cut a varchar longer than N |
-| `error_on_overflow` | refuse a varchar longer than N |
+| `error_on_overflow` | refuse a varchar longer than N; without either, the database decides: MySQL normally refuses it, SQLite stores it whole |
 | `zero_to_null` | write NULL for `0` or the empty string |
 | `validate_date` | must be `YYYY-MM-DD` |
 | `validate_time` | must be RFC 3339 |
@@ -305,19 +419,22 @@ last: the creation order stops mattering.
   leaves an existing table as it is.
 - **Names are not quoted.** A table or column named like a reserved word
   breaks the statement.
-- **`GenericSave` wants a single integer key named `id`**: it inserts
-  when `*idRef == -1` (and stores the new id there) and updates
-  `WHERE id = ?` otherwise.
-- **Loading is yours.** `Query` and `QueryById` return one row as a map;
-  listing and scanning into structs stay hand-written in each model.
+- **An INSERT writes every column**, so a `default:X` does not act on a
+  record: a field you did not set goes in as an empty value of its type.
+- **Times are stored as they read**, with no zone conversion. With
+  `time.Time` fields, set them in UTC (`time.Now().UTC()`).
+- **One table per query.** `Query` and `QueryById` return one row as a
+  map, and a recordset lists the rows of its own table; joins and
+  aggregates stay hand-written.
 
 ## dbh-table-meta: the generator
 
 `dbh-table-meta` reads the Go sources of a model package — it parses
-them, it never runs them — and writes up to three things:
+them, it never runs them — and writes up to four things:
 
 - the Go file with the `Meta()` method of every model;
 - the Go file with the model list, in dependency order;
+- the Go file with the record and recordset types of every model;
 - one SQL script per dialect, with the same statements your application
   would run.
 
@@ -332,6 +449,7 @@ dbh-table-meta [options]
   -meta <file>        write the Meta() methods to this Go file
   -list <file>        write the model list to this Go file
   -list-var <name>    name of the model list variable             (default "AllMdls")
+  -recordset <file>   write the record and recordset types to this Go file
   -sql <folder>       write one SQL script per dialect into this folder
   -dialects <list>    comma-separated SQL dialects                (default "sqlite,mysql")
   -group <name>       only the models of this group; empty means all
@@ -341,25 +459,27 @@ Each output is written only when its option is given, and at least one
 is required — so it generates as much or as little as you ask:
 
 ```
-dbh-table-meta -meta generated_meta.go -list generated_list.go   # the Go files
-dbh-table-meta -sql doc/ddl                                      # only the SQL, both dialects
-dbh-table-meta -sql doc/ddl -dialects mysql                      # only the MySQL script
+dbh-table-meta -meta generated_meta.go -recordset generated_recordset.go   # Meta(), records and recordsets
+dbh-table-meta -sql doc/ddl                                                # only the SQL, both dialects
+dbh-table-meta -sql doc/ddl -dialects mysql                                # only the MySQL script
 ```
 
 Wired to `go generate`, from a file of the model package:
 
 ```go
-//go:generate dbh-table-meta -meta generated_meta.go -list generated_list.go -sql ../doc/ddl
+//go:generate dbh-table-meta -meta generated_meta.go -list generated_list.go -recordset generated_recordset.go -sql ../doc/ddl
 ```
 
 - **Which structs.** Every `.go` file of the folder is read, tests
   excluded; a struct is a model when a `//dbh:generate-table-meta-model
   <Struct>` comment in its file names it.
-- **Paths.** `-meta` and `-list` are relative to `-dir`: those files
-  belong to the model package. `-sql` is relative to the current
-  directory.
+- **Paths.** `-meta`, `-list` and `-recordset` are relative to `-dir`:
+  those files belong to the model package. `-sql` is relative to the
+  current directory.
 - **The list** is ordered so that a model comes after the models its
   foreign keys point to; ties go alphabetically by struct name.
+- **Records and recordsets** are named `Rec` and `Rs` plus the struct
+  name. They call `Meta()`, so the package needs the `-meta` file too.
 - **The SQL scripts** are named `<dialect>.sql`: `CREATE TABLE` and
   `CREATE INDEX`, in that same order. The MySQL script carries no foreign
   keys: they need every table to exist, so the application applies them
@@ -390,7 +510,8 @@ dbh-table-meta -group system   -meta generated_meta_system.go   -list generated_
 dbh-table-meta -group accounts -meta generated_meta_accounts.go -list generated_list_accounts.go -list-var AccountMdls
 ```
 
-That also gives you one ready-made list per group.
+That also gives you one ready-made list per group. `-recordset` works the
+same way: one file per group.
 
 ### As a library
 
@@ -399,10 +520,11 @@ The command is a thin wrapper. The generator is the package
 
 ```go
 res, err := tool.Run(tool.Options{
-	Dir:      "internal/model",
-	MetaFile: "generated_meta.go",
-	SQLDir:   "doc/ddl",
-	Group:    "accounts",
+	Dir:           "internal/model",
+	MetaFile:      "generated_meta.go",
+	RecordsetFile: "generated_recordset.go",
+	SQLDir:        "doc/ddl",
+	Group:         "accounts",
 })
 // res.Files: what was written; res.Models: how many models
 ```

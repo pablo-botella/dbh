@@ -31,7 +31,7 @@ func IsUniqueConstraintError(err error, column string) bool {
 }
 
 // NullIfZero returns nil when v is 0 and v otherwise. Pass the result as
-// a query argument or as a value of the GenericSave map to store NULL
+// a query argument to store NULL
 // instead of 0, typically in an optional foreign key column.
 func NullIfZero(v int64) any {
 	if v == 0 {

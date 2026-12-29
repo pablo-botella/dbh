@@ -10,7 +10,7 @@ import (
 )
 
 // fakeDB is a minimal in-memory database/sql driver for the tests: it records
-// what it is asked to do and answers queries with one canned row. No real
+// what it is asked to do and answers queries with canned rows. No real
 // database and no third-party driver are involved.
 type fakeDB struct {
 	mu sync.Mutex
@@ -18,14 +18,20 @@ type fakeDB struct {
 	execs     []string         // statements run through Exec
 	execArgs  [][]driver.Value // their arguments
 	queries   []string         // statements run through Query
+	queryArgs [][]driver.Value // their arguments
 	begins    int
 	commits   int
 	rollbacks int
 
 	lastInsertID int64          // returned by every Exec result
 	execErr      error          // returned by every Exec, if set
+	failAt       int            // the Exec that fails, counting from 1; 0 is none
 	columns      []string       // columns of the canned row
 	row          []driver.Value // the canned row; nil means no rows
+
+	moreRows        [][]driver.Value // further canned rows, after row
+	rowsErr         error            // returned after the last row, if set
+	lastInsertIDErr error            // returned by LastInsertId, if set
 }
 
 func (f *fakeDB) open() *sql.DB { return sql.OpenDB(fakeConnector{f}) }
@@ -83,37 +89,51 @@ func (s *fakeStmt) Exec(args []driver.Value) (driver.Result, error) {
 	if s.db.execErr != nil {
 		return nil, s.db.execErr
 	}
+	if s.db.failAt > 0 && len(s.db.execs)+1 == s.db.failAt {
+		return nil, errors.New("exec failed")
+	}
 	s.db.execs = append(s.db.execs, s.query)
 	s.db.execArgs = append(s.db.execArgs, args)
-	return fakeResult{s.db.lastInsertID}, nil
+	return fakeResult{s.db.lastInsertID, s.db.lastInsertIDErr}, nil
 }
 
 func (s *fakeStmt) Query(args []driver.Value) (driver.Rows, error) {
 	s.db.mu.Lock()
 	defer s.db.mu.Unlock()
 	s.db.queries = append(s.db.queries, s.query)
-	return &fakeRows{columns: s.db.columns, row: s.db.row}, nil
+	s.db.queryArgs = append(s.db.queryArgs, args)
+	rows := &fakeRows{columns: s.db.columns, err: s.db.rowsErr}
+	if s.db.row != nil {
+		rows.rows = append([][]driver.Value{s.db.row}, s.db.moreRows...)
+	}
+	return rows, nil
 }
 
-type fakeResult struct{ id int64 }
+type fakeResult struct {
+	id  int64
+	err error
+}
 
-func (r fakeResult) LastInsertId() (int64, error) { return r.id, nil }
+func (r fakeResult) LastInsertId() (int64, error) { return r.id, r.err }
 func (r fakeResult) RowsAffected() (int64, error) { return 1, nil }
 
 type fakeRows struct {
 	columns []string
-	row     []driver.Value
-	done    bool
+	rows    [][]driver.Value
+	err     error
 }
 
 func (r *fakeRows) Columns() []string { return r.columns }
 func (r *fakeRows) Close() error      { return nil }
 
 func (r *fakeRows) Next(dest []driver.Value) error {
-	if r.done || r.row == nil {
+	if len(r.rows) == 0 {
+		if r.err != nil {
+			return r.err
+		}
 		return io.EOF
 	}
-	copy(dest, r.row)
-	r.done = true
+	copy(dest, r.rows[0])
+	r.rows = r.rows[1:]
 	return nil
 }

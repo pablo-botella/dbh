@@ -30,9 +30,17 @@ contracts never touches them, and the linker leaves them out:
 - **`Dbh`** — a `*sql.DB` with its dialect tag (SQLite or MySQL), so the
   code that needs dialect-specific SQL can ask the handle it was given.
 - **`TableMeta`** — a table described as data: its DDL for either
-  dialect, a generic insert/update and the pre-write clean-up of every
-  column all come from that one description. The `dbh-table-meta`
+  dialect, its records and recordsets, and the pre-write clean-up of
+  every column all come from that one description. The `dbh-table-meta`
   generator writes it from your model structs.
+
+```go
+rs, err := RsUser{}.Query(db, "name, email", "WHERE active = ? ORDER BY name", 1)
+// ...
+rs.Get(0).Name.Set("Ann")
+rs.Append().Name.Set("Bob")
+err = rs.SaveAll(db)   // one UPDATE of one column and one INSERT, all or nothing
+```
 
 No drivers pulled in: everything underneath is stdlib. Opening the
 connection is yours. `NullSqlExecutor` is the do-nothing placeholder

@@ -101,4 +101,4 @@ func NullIfEmptyStr(s string) any       // nil when "", to store NULL
 - `NullIfZero` / `NullIfEmptyStr` return `nil` for `0` / `""`, the value
   otherwise. Use them for optional columns (nullable foreign keys)
   instead of writing the `if` by hand; the result goes straight into a
-  query argument or the `GenericSave` map.
+  query argument.
