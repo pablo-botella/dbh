@@ -27,8 +27,9 @@ type Record struct {
 	gone    bool // deleted from the database, or discarded before reaching it
 	stale   bool // saved without refresh
 
-	// scope is the column list of the recordset, for a record filled from a
-	// struct: what an UPDATE of it writes. nil means every column.
+	// scope is the column list of the recordset the record was added to: what
+	// an INSERT writes, and what is taken from a struct. nil means every
+	// column. A field changed with Set is written even if it is not in it.
 	scope []string
 }
 
@@ -41,9 +42,9 @@ type RecordModel interface {
 	Dbh_record_bind() (*Record, []AnyField)
 }
 
-// NewRecord returns an empty record, ready to be filled in and inserted. R is
-// a generated type; its own constructor, NewRec<Struct>, calls this one.
-func NewRecord[R any]() *R {
+// newRecord returns an empty record, ready to be filled in and inserted. The
+// recordset it is added to says which columns it works with.
+func newRecord[R any]() *R {
 	meta := modelOf(new(R)).Dbh_record_meta()
 	r, rec := bindRecord[R](&meta)
 	rec.isNew = true
@@ -164,7 +165,7 @@ func (r *Record) Existing() {
 			if err != nil {
 				f.discard()
 			}
-		case r.scope != nil && !slices.Contains(r.scope, f.Name()):
+		case !r.inScope(f):
 			f.discard()
 		}
 	}
@@ -196,8 +197,19 @@ func (r *Record) fill(values []any) error {
 	}
 	if exists {
 		r.Existing()
+		return nil
+	}
+	for _, f := range r.fields {
+		if !r.inScope(f) {
+			f.discard()
+		}
 	}
 	return nil
+}
+
+// inScope reports whether the recordset of the record works with the column.
+func (r *Record) inScope(f AnyField) bool {
+	return r.scope == nil || slices.Contains(r.scope, f.Name())
 }
 
 func isEmptyKey(v any) bool {
@@ -214,7 +226,9 @@ func (r *Record) pending() bool {
 
 // Save writes the record: DELETE if it is marked, INSERT if it is new, UPDATE
 // of the changed fields otherwise; with nothing changed it does nothing. An
-// INSERT writes every column and stores the generated key in its field.
+// INSERT writes the columns of the recordset the record was added to, plus the
+// fields that were set, and leaves the rest to the database. The generated key
+// is stored in its field.
 //
 // A failed Save leaves the record as it was. After a successful one inside a
 // transaction that is later rolled back, the record is out of step with the
@@ -249,6 +263,8 @@ func (r *Record) wrap(err error) error {
 	}
 	return fmt.Errorf("%s: %w", r.meta.Table, err)
 }
+
+var errNotCreated = errors.New("dbh: the record does not come from a recordset")
 
 var errNoInsertID = errors.New("row inserted, but its new id is not available")
 
@@ -291,7 +307,7 @@ func (s *statement) exec(sqx SqlExecutor) (any, error) {
 func (r *Record) plan() (*statement, error) {
 	switch {
 	case r.meta == nil:
-		return nil, errors.New("dbh: record not created with its constructor")
+		return nil, errNotCreated
 	case r.stale:
 		return nil, errors.New("the record was saved without refresh: load it again before saving")
 	case !r.pending():
@@ -326,6 +342,9 @@ func (r *Record) planInsert() (*statement, error) {
 		}
 		if f.IsPrimaryKey() && !f.IsChanged() {
 			return nil, fmt.Errorf("cannot insert: the primary key %q is not set", f.Name())
+		}
+		if !r.inScope(f) && !f.IsChanged() {
+			continue // left to the database: its default, or NULL
 		}
 		v, err := r.safeValue(f)
 		if err != nil {
@@ -445,7 +464,7 @@ func (r *Record) Refresh(sqx SqlExecutor) error { return r.wrap(r.refresh(sqx)) 
 func (r *Record) refresh(sqx SqlExecutor) error {
 	switch {
 	case r.meta == nil:
-		return errors.New("dbh: record not created with its constructor")
+		return errNotCreated
 	case r.gone:
 		return errors.New("cannot refresh: the row was deleted")
 	case r.isNew:

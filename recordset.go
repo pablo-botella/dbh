@@ -121,17 +121,20 @@ func (rs *Recordset[R]) Get(pos int) *R {
 	return rs.Rows[pos]
 }
 
-// Append adds an empty new record at the end and returns it.
+// Append adds an empty new record at the end and returns it. Saving it writes
+// the columns of the recordset and any other field that was set.
 func (rs *Recordset[R]) Append() *R {
-	r := NewRecord[R]()
+	r := newRecord[R]()
+	recordOf(r).scope = rs.columns
 	rs.Rows = append(rs.Rows, r)
 	return r
 }
 
 // AppendValues adds a record with the values of a model struct, one per
-// field and in order. The generated AppendFrom method calls it.
+// field and in order. The values of the columns the recordset does not work
+// with are left out. The generated AppendFrom method calls it.
 func (rs *Recordset[R]) AppendValues(values ...any) *R {
-	r := NewRecord[R]()
+	r := newRecord[R]()
 	rec := recordOf(r)
 	if len(values) != len(rec.fields) {
 		panic(fmt.Sprintf("dbh: %T has %d fields, got %d values", r, len(rec.fields), len(values)))
@@ -160,7 +163,8 @@ func (rs *Recordset[R]) Discard() {
 // SaveAll can be corrected and repeated. The deleted rows leave the recordset.
 func (rs *Recordset[R]) SaveAll(sqx SqlExecutor) error { return rs.saveAll(sqx, false) }
 
-// SaveAllNoRefresh is SaveAll with several rows per INSERT, which is faster
+// SaveAllNoRefresh is SaveAll with several rows per INSERT, as long as they
+// follow each other and write the same columns. It is faster
 // but does not bring the generated keys back. Every record is left stale: it
 // can be read, but not saved until it is loaded again, usually with Refresh.
 func (rs *Recordset[R]) SaveAllNoRefresh(sqx SqlExecutor) error { return rs.saveAll(sqx, true) }
@@ -193,7 +197,8 @@ func (rs *Recordset[R]) saveAll(sqx SqlExecutor, batch bool) error {
 			n := 1
 			if batch && p.st.insert != nil {
 				limit := max(1, maxBatchArgs/len(p.st.args))
-				for n < limit && i+n < len(todo) && todo[i+n].st.insert != nil {
+				for n < limit && i+n < len(todo) && todo[i+n].st.insert != nil &&
+					slices.Equal(todo[i+n].st.insert.columns, p.st.insert.columns) {
 					n++
 				}
 			}

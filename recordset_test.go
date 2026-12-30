@@ -32,7 +32,7 @@ type recVisit struct {
 	Day     Field[string]
 }
 
-func newRecVisit() *recVisit { return NewRecord[recVisit]() }
+func newRecVisit() *recVisit { return newRecord[recVisit]() }
 
 func (r *recVisit) Naked() *visit {
 	return &visit{r.Id.Get(), r.Name.Get(), r.Score.Get(), r.Comment.Get(), r.Seen_at.Get(), r.Day.Get()}
@@ -335,7 +335,7 @@ func TestRecordSaveErrors(t *testing.T) {
 	fake.execErr = nil
 	ok(t, r.Save(conn))
 
-	wantErr(t, new(recVisit).Save(conn), "constructor")
+	wantErr(t, new(recVisit).Save(conn), "does not come from a recordset")
 
 	// The row went in, but nobody knows its key: it must not go in twice.
 	fake.lastInsertIDErr = errors.New("not supported")
@@ -350,7 +350,7 @@ func TestRecordOtherKeys(t *testing.T) {
 	fake := &fakeDB{}
 	conn := open(t, fake)
 
-	l := NewRecord[recLine]()
+	l := newRecord[recLine]()
 	l.Doc.Set("a1")
 	wantErr(t, l.Save(conn), `primary key "pos" is not set`)
 	l.Pos.Set(1)
@@ -370,7 +370,7 @@ func TestRecordOtherKeys(t *testing.T) {
 		t.Errorf("delete args: %#v", fake.execArgs[2])
 	}
 
-	g := NewRecord[recLog]()
+	g := newRecord[recLog]()
 	ok(t, g.Save(conn))
 	g.Line.Set("x")
 	wantErr(t, g.Save(conn), "no primary key")
@@ -441,7 +441,7 @@ func TestSaveAll(t *testing.T) {
 	wantExecs(t, fake,
 		"UPDATE visits SET name = ? WHERE id = ?",
 		"DELETE FROM visits WHERE id = ?",
-		"INSERT INTO visits (name, score, comment, seen_at, day) VALUES (?, ?, ?, ?, ?)")
+		"INSERT INTO visits (name) VALUES (?)")
 	if rs.Count() != 2 || rs.Get(1) != n || n.Id.Get() != 7 || fake.begins != 1 || fake.commits != 1 {
 		t.Errorf("count %d, id %d, begins %d, commits %d", rs.Count(), n.Id.Get(), fake.begins, fake.commits)
 	}
@@ -488,7 +488,7 @@ func TestSaveAllNoRefresh(t *testing.T) {
 	ok(t, rs.SaveAllNoRefresh(conn))
 	wantExecs(t, fake,
 		"UPDATE visits SET name = ? WHERE id = ?",
-		"INSERT INTO visits (name, score, comment, seen_at, day) VALUES (?, ?, ?, ?, ?), (?, ?, ?, ?, ?)")
+		"INSERT INTO visits (name) VALUES (?), (?)")
 
 	for _, r := range rs.Rows {
 		if !r.IsStale() {
@@ -578,13 +578,13 @@ func TestAppendFrom(t *testing.T) {
 		t.Error("wrong state")
 	}
 	ok(t, rs.SaveAll(conn))
-	insert := "INSERT INTO visits (name, score, comment, seen_at, day) VALUES (?, ?, ?, ?, ?)"
+	insert := "INSERT INTO visits (name, day) VALUES (?, ?)"
 	wantExecs(t, fake, "UPDATE visits SET name = ?, day = ? WHERE id = ?", insert, insert)
 	if want := []driver.Value{"Ann", "2026-02-28", int64(5)}; !reflect.DeepEqual(fake.execArgs[0], want) {
 		t.Errorf("update args: %#v", fake.execArgs[0])
 	}
-	if fake.execArgs[1][1] != int64(2) || zero.Id.Get() != 8 {
-		t.Error("an insert must carry every column and bring the id")
+	if zero.Id.Get() != 8 || zero.Score.IsLoaded() || zero.Score.Get() != nil {
+		t.Error("an insert must bring the id and leave the other columns alone")
 	}
 
 	// A plain empty recordset works with every column, and a loaded one with
@@ -597,6 +597,57 @@ func TestAppendFrom(t *testing.T) {
 	if r := loaded.AppendFrom(&visit{Id: 5}); !r.Name.IsChanged() || r.Day.IsChanged() {
 		t.Error("the columns of the query expected")
 	}
+}
+
+// An INSERT writes the columns of the recordset and the fields that were set.
+func TestInsertColumns(t *testing.T) {
+	fake := &fakeDB{}
+	conn := open(t, fake)
+	rs, err := rsVisit{}.GetEmpty("name")
+	ok(t, err)
+	rs.Append()
+	rs.Append().Day.Set("2026-02-28")
+	rs.AppendFrom(&visit{Name: "Ann", Day: "not a date"}) // left out: not validated
+	rs.AppendFrom(&visit{Name: "Bob"}).Score.Set(new(int64(3)))
+	ok(t, rs.SaveAll(conn))
+	wantExecs(t, fake,
+		"INSERT INTO visits (name) VALUES (?)",
+		"INSERT INTO visits (name, day) VALUES (?, ?)",
+		"INSERT INTO visits (name) VALUES (?)",
+		"INSERT INTO visits (name, score) VALUES (?, ?)")
+
+	// Only the key, which the database gives.
+	fake.execs = nil
+	rs, err = rsVisit{}.GetEmpty("id")
+	ok(t, err)
+	rs.Append()
+	ok(t, rs.SaveAll(conn))
+	wantExecs(t, fake, "INSERT INTO visits (id) VALUES (?)")
+
+	// "*": every column.
+	fake.execs = nil
+	all := "INSERT INTO visits (name, score, comment, seen_at, day) VALUES (?, ?, ?, ?, ?)"
+	rs, err = rsVisit{}.GetEmpty("*")
+	ok(t, err)
+	rs.Append()
+	ok(t, rs.SaveAll(conn))
+	wantExecs(t, fake, all)
+}
+
+func TestSaveAllNoRefreshSameColumns(t *testing.T) {
+	fake := &fakeDB{}
+	conn := open(t, fake)
+	rs, err := rsVisit{}.GetEmpty("name")
+	ok(t, err)
+	rs.Append().Name.Set("a")
+	rs.Append().Name.Set("b")
+	rs.Append().Day.Set("2026-02-28")
+	rs.Append().Name.Set("c")
+	ok(t, rs.SaveAllNoRefresh(conn))
+	wantExecs(t, fake,
+		"INSERT INTO visits (name) VALUES (?), (?)",
+		"INSERT INTO visits (name, day) VALUES (?, ?)",
+		"INSERT INTO visits (name) VALUES (?)")
 }
 
 func TestAppendFromExisting(t *testing.T) {

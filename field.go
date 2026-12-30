@@ -135,7 +135,7 @@ func (f *Field[T]) IsPrimaryKey() bool { return f.meta != nil && f.meta.IsPrimar
 // IsAutoIncrement reports whether the database generates the value.
 func (f *Field[T]) IsAutoIncrement() bool { return f.meta != nil && f.meta.AutoInc }
 
-// Meta describes the column; nil if the record was not properly created.
+// Meta describes the column; nil if the record does not come from a recordset.
 func (f *Field[T]) Meta() *TableMetaField { return f.meta }
 
 // Name returns the column name.

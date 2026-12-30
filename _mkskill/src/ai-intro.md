@@ -29,7 +29,7 @@ table_meta.go     TableMeta and its parts, HasMeta, Ignore, the enums
 schema_build.go   BuildCreateTable, BuildIndexes, BuildAlterFKs, ColumnTypeDDL
 generic_load.go   Query, QueryById
 field.go          Field, AutoField, AnyField: a column of a record and its state
-record.go         Record, NewRecord: a row that saves itself; base of Rec<Struct>
+record.go         Record: a row that saves itself; base of Rec<Struct>
 recordset.go      Recordset: a list of records; base of Rs<Struct>
 safe_write.go     GetSafeWriteValue, SafeWriteValue
 tool/             the generator as a library: tool.Run(tool.Options)

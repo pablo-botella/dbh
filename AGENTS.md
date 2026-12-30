@@ -23,7 +23,7 @@ table_meta.go     TableMeta and its parts, HasMeta, Ignore, the enums
 schema_build.go   BuildCreateTable, BuildIndexes, BuildAlterFKs, ColumnTypeDDL
 generic_load.go   Query, QueryById
 field.go          Field, AutoField, AnyField: a column of a record and its state
-record.go         Record, NewRecord: a row that saves itself; base of Rec<Struct>
+record.go         Record: a row that saves itself; base of Rec<Struct>
 recordset.go      Recordset: a list of records; base of Rs<Struct>
 safe_write.go     GetSafeWriteValue, SafeWriteValue
 tool/             the generator as a library: tool.Run(tool.Options)
@@ -210,7 +210,6 @@ Generated with `-recordset`, two types per model; the behavior lives in
 
 ```go
 type RecUser struct { dbh.Record; Id dbh.AutoField[int64]; Name dbh.Field[string]; ... }
-func NewRecUser() *RecUser
 func (r *RecUser) Naked() *User                 // plain copy, no state
 type RsUser struct { dbh.Recordset[RecUser] }
 func (RsUser) Query(sqx dbh.SqlExecutor, fields, tail string, args ...any) (RsUser, error)
@@ -237,12 +236,18 @@ func (rs *RsUser) GetNaked(pos int) *User       // one row; nil out of range
   (`*int64`, `sql.NullString`); a `string` reads NULL as `""` with
   `IsNull() == true`. Do not write through a pointer obtained with
   `Get()`: only `Set`/`SetValue` mark the field as changed.
-- `Save`: INSERT of every column when new (untouched ones as in an empty
-  struct, so column DEFAULTs do not apply), UPDATE of the changed fields,
-  DELETE when marked, nothing otherwise. Validation failures are errors.
+- `Save`: INSERT when new, UPDATE of the changed fields, DELETE when
+  marked, nothing otherwise. Validation failures are errors.
+- An INSERT writes the columns of the recordset (`GetEmpty`/`Query`
+  field list) plus any field changed with `Set`; the rest are left to the
+  database (DEFAULT or NULL; a `not_null` one without default is an
+  error). With `*` it writes every column, untouched ones as in an empty
+  struct, so DEFAULTs do not apply. Bug up
+  to v0.1.3: every INSERT wrote every column.
 - To save a struct: `rs, err := RsUser{}.GetEmpty("name, email")`,
-  `rs.AppendFrom(u)`, `rs.SaveAll(db)`. Auto-increment key set = UPDATE of
-  the recordset columns; `0` or `-1` = INSERT of every column. With a key
+  `rs.AppendFrom(u)`, `rs.SaveAll(db)`. Auto-increment key set = UPDATE;
+  `0` or `-1` = INSERT; both write the recordset columns only, the other
+  values of the struct are dropped. With a key
   the application sets it is an INSERT unless `Existing()` is called. The
   new id is in the record, not in the struct.
 - After `Save` the fields hold the written values (trimmed, truncated).
@@ -258,7 +263,10 @@ func (rs *RsUser) GetNaked(pos int) *User       // one row; nil out of range
   inserts, does not bring ids back and leaves every record stale: saving
   a stale record is an error until `Refresh`.
 - `Refresh` with unsaved changes is an error: `Save` or `Discard` first.
-- Create records with `NewRec<Struct>()` or `Append()`, never with a
+- A record always comes from a recordset, which says its columns: `rs, err
+  := RsUser{}.GetEmpty("name, email")`, `r := rs.Append()`, `r.Save(db)`.
+  `NewRec<Struct>()` and `dbh.NewRecord` were removed in v0.1.4.
+- Create records with `Append()` or `AppendFrom()`, never with a
   literal, and never copy one by value. A record does not marshal to
   JSON: use `Naked()`, of the record or of the whole recordset (since
   v0.1.1).

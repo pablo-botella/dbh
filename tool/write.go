@@ -270,7 +270,7 @@ func writeRecordsetGo(path, pkg string, models []model) error {
 			hasAuto = hasAuto || f.IsPrimaryKey && f.AutoInc
 		}
 
-		fmt.Fprintf(&b, "// %s is one row of table %s. Create it with New%s.\n", rec, m.Meta.Table, rec)
+		fmt.Fprintf(&b, "// %s is one row of table %s. It comes from a %s: Query, Append or\n// AppendFrom.\n", rec, m.Meta.Table, rs)
 		if !hasPK {
 			b.WriteString("//\n// The model has no primary key: a row can be inserted, not updated or deleted.\n")
 		}
@@ -283,9 +283,6 @@ func writeRecordsetGo(path, pkg string, models []model) error {
 			fmt.Fprintf(&b, "%s dbh.%s[%s]\n", f.GoField, kind, m.GoTypes[f.GoField])
 		}
 		b.WriteString("}\n\n")
-
-		fmt.Fprintf(&b, "// New%s returns an empty record, ready to be filled in and inserted.\n", rec)
-		fmt.Fprintf(&b, "func New%s() *%s { return dbh.NewRecord[%s]() }\n\n", rec, rec, rec)
 
 		fmt.Fprintf(&b, "// Naked returns the values of the record as a plain %s. It is a copy,\n", m.Struct)
 		b.WriteString("// and it does not tell NULL or a column that was not loaded from an empty value.\n")
@@ -312,9 +309,9 @@ func writeRecordsetGo(path, pkg string, models []model) error {
 
 		fmt.Fprintf(&b, "// AppendFrom adds a record with the values of m and returns it.")
 		if hasAuto {
-			b.WriteString(" With the key\n// set, saving it updates the columns of the recordset; without it (0 or -1),\n// it inserts them all.\n")
+			b.WriteString(" With the key\n// set, saving it updates the row; without it (0 or -1), it inserts a new one.\n// Either way it writes the columns of the recordset, and only those.\n")
 		} else {
-			b.WriteString(" Saving it\n// inserts the row; call Existing on it if the row is already there.\n")
+			b.WriteString(" Saving it\n// inserts the row, with the columns of the recordset; call Existing on it if\n// the row is already there.\n")
 		}
 		fmt.Fprintf(&b, "func (rs *%s) AppendFrom(m *%s) *%s {\nreturn rs.AppendValues(\n", rs, m.Struct, rec)
 		for _, f := range fields {

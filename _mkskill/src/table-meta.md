@@ -101,11 +101,14 @@ An auto-increment column has no `Set`: the database gives it its value.
 
 **A record** saves what is needed and nothing else.
 
-- `Save(db)` inserts a new record with every column, updates only the
-  changed fields of an existing one, or deletes it if it is marked. So a
+- `Save(db)` inserts a new record, updates only the changed fields of an
+  existing one, or deletes it if it is marked. So a
   row loaded with three columns out of twenty never damages the other
   seventeen. The `write` tags apply here, and a failed validation is an
   error.
+- A new record is inserted with the columns of its recordset, plus any
+  other field you `Set`. The rest are not in the statement: the database
+  gives them their default, or `NULL`.
 - `Delete()` and `Undelete()` only set and clear the mark. `Discard()`
   drops the unsaved changes.
 - `Refresh(db)` reads that row again by its key.
@@ -114,7 +117,16 @@ An auto-increment column has no `Set`: the database gives it its value.
 - `Naked()` returns a plain copy as your own struct — for a template or
   for JSON, which a record does not produce.
 - After `Save`, the fields hold what was written: trimmed, truncated...
-- `NewRecUser_mdl()` creates one outside any recordset.
+- It always comes from a recordset, which says what columns it works
+  with. For a single new row, start with an empty one:
+
+  ```go
+  rs, err := RsUser_mdl{}.GetEmpty("name, country")
+  // ...
+  r := rs.Append()
+  r.Name.Set("Bob")
+  err = r.Save(db)
+  ```
 
 Any primary key works, composite included, not just `id`. Without a key
 a row can be inserted, but updating or deleting it is an error. The key
@@ -149,9 +161,10 @@ for _, u := range users {                   // []*User_mdl, from a form, JSON...
 err = rs.SaveAll(db)
 ```
 
-With its auto-increment key set, a struct is an existing row: the UPDATE
-writes the columns of the recordset, and only those. Without it (`0` or
-`-1`) it is a new one, inserted with every column. The new id is in the
+With its auto-increment key set, a struct is an existing row, and it is
+updated; without it (`0` or `-1`) it is a new one, and it is inserted.
+Both write the columns of the recordset and only those: whatever else the
+struct holds is left out. The new id is in the
 record that `AppendFrom` returns, not in your struct. When the
 application sets the key, the record cannot tell: it inserts, unless you
 call `Existing()` on it.
@@ -161,7 +174,7 @@ not find out: load them again.
 
 **Coming from v0.0.x.** `BuildMap` and `GenericSave` are gone. A `Save`
 method written with them becomes a record: generate with `-recordset`,
-and save with `NewRec<Struct>()`, with the records of a `Query`, or with
+and save with the records of a `Query`, with `GetEmpty` and `Append`, or with
 `GetEmpty` and `AppendFrom` if you already have the struct filled in.
 
 ### The `sql` tag
@@ -277,8 +290,9 @@ last: the creation order stops mattering.
   leaves an existing table as it is.
 - **Names are not quoted.** A table or column named like a reserved word
   breaks the statement.
-- **An INSERT writes every column**, so a `default:X` does not act on a
-  record: a field you did not set goes in as an empty value of its type.
+- **A `default:X` acts only on columns left out of the INSERT.** A column
+  of the recordset that you did not set goes in as an empty value of its
+  type; to get the default, leave it out of the list of fields.
 - **Times are stored as they read**, with no zone conversion. With
   `time.Time` fields, set them in UTC (`time.Now().UTC()`).
 - **One table per query.** `Query` and `QueryById` return one row as a
